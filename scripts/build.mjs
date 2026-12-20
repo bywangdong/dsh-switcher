@@ -1,20 +1,25 @@
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { quickClient, historyClient, bundle } from './clients.mjs';
+
 const root = new URL('../', import.meta.url);
-const read = path => readFile(new URL(path, root), 'utf8');
-let client = await read('src/plugin/client.js');
-for (const name of ['core', 'motion', 'host', 'keyboard', 'view', 'settings']) {
-  const source = (await read(`src/plugin/${name}.js`))
-    .replace(/^import\b[\s\S]*?\bfrom\s+['"][^'"]+['"];\r?\n/gm, '')
-    .replace(/^export /gm, '');
-  client = client.replace(`/* BUILD_${name.toUpperCase()} */`, () => source);
+async function emit(path, source) {
+  const target = fileURLToPath(new URL(path, root)), temporary = target + '.next';
+  await writeFile(temporary, source);
+  await rename(temporary, target);
 }
-const css = await read('src/plugin/switcher.css');
-client = client.replace('/* BUILD_CSS */', () => `const SWITCHER_CSS = ${JSON.stringify(css)};`);
-await mkdir(new URL('lib/', root), { recursive: true });
+
+const target = process.argv[2] || 'package';
 await mkdir(new URL('dist/', root), { recursive: true });
-for (const [path, source] of [['lib/client.js', client], ['lib/index.js', '// Client-only plugin. No host tools or service replacements.\nexport function apply() {}\n']]) {
-  const target = fileURLToPath(new URL(path, root)), temporary = `${target}.next`;
-  await writeFile(temporary, source); await rename(temporary, target);
+if (target === 'quick') {
+  await emit('dist/quick.js', await quickClient());
+} else if (target === 'search') {
+  await emit('dist/search.js', await historyClient());
+} else if (target === 'package') {
+  await mkdir(new URL('lib/', root), { recursive: true });
+  const [quick, history] = await Promise.all([quickClient(), historyClient()]);
+  await emit('lib/client.js', bundle(quick, history));
+  await emit('lib/index.js', '// Client-only plugin. No host tools or service replacements.\nexport function apply() {}\n');
+} else {
+  throw new Error('Unknown build target ' + target);
 }
-console.log('Built standalone DSH client plugin in lib/.');

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH Switcher",
-    "description": "Ctrl+Tab recent session switcher with active working-set filtering and customizable card layouts."
+    "description": "Cycle through recent sessions with Ctrl+Tab and search by project, title, or message."
   }
 }
