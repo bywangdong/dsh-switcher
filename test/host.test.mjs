@@ -247,6 +247,33 @@ test('streaming uses event deltas; draft/status notifications do not rescan or r
   host.destroy(); assert.equal(events.size, 0); assert.equal(input.size, 0);
 });
 
+test('a side conversation is excluded from history, readiness, bindings and final selection', () => {
+  const storage = new Map([['dsh-switcher.mru.v1', '["side","a"]']]);
+  globalThis.sessionStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  try {
+    const { ctx, list, current, start } = readingHost({ a: {}, side: { origin: 'side', parentId: 'a' } },
+      { ready: false, statuses: new Map([['side', { completionUnread: true }]]) });
+    const bindings = [];
+    ctx.sessions.binding = id => { bindings.push(id); };
+    const host = start();
+    current.set('side');
+    assert.equal(host.activeSession(), 'a');
+    assert.equal(host.canPreview(), false);
+    assert.equal(host.exists('side'), false);
+    assert.deepEqual(host.candidates(), ['a']);
+    assert.equal(host.row('a').kind, 'idle');
+    assert.deepEqual(JSON.parse(storage.get('dsh-switcher.mru.v1')), ['a']);
+    assert.ok(!bindings.includes('side'));
+    const snapshot = list.getSnapshot();
+    list.set({ ...snapshot, ids: [...snapshot.ids, 'branch'], byId: { ...snapshot.byId, branch: { origin: 'rewind', parentId: 'a' } } });
+    assert.equal(host.canPreview(), true);
+    assert.equal(host.exists('branch'), true);
+    host.destroy();
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+});
+
 test('host scrubs stored subagents, ignores subagent mounts, and anchors on the parent session', () => {
   const storage = new Map([['dsh-switcher.mru.v1', JSON.stringify(['subOrigin', 'subRetained', 'subAddr', 'b', 'a'])]]);
   globalThis.sessionStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };

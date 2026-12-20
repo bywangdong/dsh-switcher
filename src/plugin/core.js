@@ -202,7 +202,7 @@ const SESSION_INDEX_CACHE = new WeakMap();
 const EMPTY_SESSION_INDEX = Object.freeze({
   topSet: null,
   catalogParent: new Map(),
-  subagents: new Set(),
+  nested: new Set(),
   rootOf: new Map(),
   childrenByRoot: new Map(),
 });
@@ -230,23 +230,25 @@ export function getSessionIndex(snapshot) {
     }
   }
 
-  const subagents = new Set();
+  // Side chats and delegated sessions both anchor to a main row. Only
+  // delegated sessions contribute activity to that row.
+  const nested = new Set();
   if (byId) {
     for (const id in byId) {
       if (!Object.prototype.hasOwnProperty.call(byId, id)) continue;
       const summary = byId[id];
       if (!summary) continue;
       if (
-        summary.origin === 'subagent' ||
+        summary.origin === 'side' || summary.origin === 'subagent' ||
         (typeof summary.delegationDepth === 'number' && summary.delegationDepth > 0) ||
-        (topSet !== null && !topSet.has(id)) ||
-        catalogParent.has(id)
+        (topSet !== null && !topSet.has(id))
       ) {
-        subagents.add(id);
+        nested.add(id);
       }
     }
   }
 
+  for (const childId of catalogParent.keys()) nested.add(childId);
   const rootOf = new Map();
   const visiting = new Set();
   const resolveRoot = id => {
@@ -263,7 +265,7 @@ export function getSessionIndex(snapshot) {
       rootOf.set(id, root);
       return root;
     }
-    if (!subagents.has(id)) {
+    if (!nested.has(id)) {
       rootOf.set(id, id);
       return id;
     }
@@ -277,35 +279,21 @@ export function getSessionIndex(snapshot) {
   };
 
   const childrenByRoot = new Map();
-  let childSeenByRoot = null;
-  const linkChild = (root, childId) => {
-    if (!root || root === childId) return;
-    if (!childSeenByRoot) childSeenByRoot = new Map();
-    let list = childrenByRoot.get(root);
-    let seen = childSeenByRoot.get(root);
-    if (!list) {
-      list = [];
-      seen = new Set();
-      childrenByRoot.set(root, list);
-      childSeenByRoot.set(root, seen);
-    }
-    if (!seen.has(childId)) {
-      seen.add(childId);
-      list.push(childId);
-    }
-  };
+  for (const childId of nested) {
+    const root = resolveRoot(childId);
+    if (!root || root === childId || byId?.[childId]?.origin === 'side') continue;
+    if (!childrenByRoot.has(root)) childrenByRoot.set(root, []);
+    childrenByRoot.get(root).push(childId);
+  }
 
-  for (const childId of subagents) linkChild(resolveRoot(childId), childId);
-  for (const childId of catalogParent.keys()) linkChild(resolveRoot(childId), childId);
-
-  const index = { topSet, catalogParent, subagents, rootOf, childrenByRoot };
+  const index = { topSet, catalogParent, nested, rootOf, childrenByRoot };
   SESSION_INDEX_CACHE.set(snapshot, index);
   return index;
 }
 
 export function isSubagentSession(snapshot, id) {
   if (!id || !snapshot?.byId?.[id]) return false;
-  return getSessionIndex(snapshot).subagents.has(id);
+  return snapshot.byId[id].origin !== 'side' && getSessionIndex(snapshot).nested.has(id);
 }
 
 export function resolveSessionTarget(snapshot, id) {
@@ -313,7 +301,7 @@ export function resolveSessionTarget(snapshot, id) {
   const index = getSessionIndex(snapshot);
   if (index.rootOf.has(id)) return index.rootOf.get(id);
   const summary = snapshot.byId?.[id];
-  return (summary && !index.subagents.has(id)) ? id : undefined;
+  return (summary && !index.nested.has(id)) ? id : undefined;
 }
 
 export function aggregateSessionStatus(snapshot, statuses, id, extra = {}) {
@@ -367,7 +355,7 @@ export function candidates(snapshot, archived, history, current, draftIds = [], 
   for (let i = 0; i < topIds.length; i++) {
     const id = topIds[i];
     const summary = byId[id];
-    if (!summary || excluded?.has(id) || index.subagents.has(id)) continue;
+    if (!summary || excluded?.has(id) || index.nested.has(id)) continue;
     if (summary.retainedBy?.draft > 0) drafts.add(id);
     if (id === activeCurrent || summary.blank !== true || drafts.has(id)) available.push(id);
   }

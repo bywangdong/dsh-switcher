@@ -56,18 +56,18 @@ export function createHostAdapter(ctx, options = {}) {
     }
     return Boolean(ctx.sessions.subagentAddress(id));
   };
-  const isSubagent = (snapshot, id) => {
+  const isNested = (snapshot, id) => {
     if (!id) return false;
     const index = getSessionIndex(snapshot);
-    if (index.subagents.has(id) || index.catalogParent.has(id)) return true;
-    // Top-level rows in `snapshot.ids` that passed `index.subagents` are authoritative non-subagent sessions;
+    if (index.nested.has(id)) return true;
+    // Top-level rows in `snapshot.ids` that passed `index.nested` are authoritative main sessions;
     // never invoke DSH's linear `ctx.sessions.subagentAddress` fallback on normal top-level sessions.
     if (index.topSet?.has(id) && snapshot?.byId?.[id]) return false;
     return checkHostSubagent(snapshot, id);
   };
   const activeSession = () => {
     const snapshot = ctx.sessions.list.getSnapshot(), id = current();
-    return isSubagent(snapshot, id) ? resolveSessionTarget(snapshot, id) : id;
+    return isNested(snapshot, id) ? resolveSessionTarget(snapshot, id) : id;
   };
   const isForegroundWindow = () => {
     if (typeof document === 'undefined') return true;
@@ -77,7 +77,7 @@ export function createHostAdapter(ctx, options = {}) {
     return true;
   };
   const foregroundViewedId = (snapshot, rawMounted) => (
-    rawMounted && !isSubagent(snapshot, rawMounted) && snapshot?.byId?.[rawMounted] && isForegroundWindow()
+    rawMounted && !isNested(snapshot, rawMounted) && snapshot?.byId?.[rawMounted] && isForegroundWindow()
       ? rawMounted
       : undefined
   );
@@ -180,11 +180,12 @@ export function createHostAdapter(ctx, options = {}) {
         }
       }
       for (const [rawId, st] of statusMap.entries()) {
+        if (snapshot?.byId?.[rawId]?.origin === 'side') continue;
         const r = st?.running;
         const u = Boolean(st?.completionUnread);
         const failed = Boolean(st?.completionFailed);
         const p = st?.pendingInteraction;
-        const sub = u && !seenHostUnread.has(rawId) ? isSubagent(snapshot, rawId) : undefined;
+        const sub = u && !seenHostUnread.has(rawId) ? isNested(snapshot, rawId) : undefined;
         const prev = prevStatusSnapshot.get(rawId);
         const wasUnread = prev?.completionUnread === true;
         if (
@@ -206,7 +207,7 @@ export function createHostAdapter(ctx, options = {}) {
         else activeRawStatusIds.delete(rawId);
         statusDiffChanged = true;
 
-        const isSub = sub !== undefined ? sub : isSubagent(snapshot, rawId);
+        const isSub = sub !== undefined ? sub : isNested(snapshot, rawId);
         const resolved = isSub ? resolveSessionTarget(snapshot, rawId) : rawId;
         const targetId = resolved || (!isSub ? rawId : undefined);
         if (targetId) dirtyParents.add(targetId);
@@ -249,7 +250,7 @@ export function createHostAdapter(ctx, options = {}) {
       for (let i = 0; i < topIds.length; i++) {
         const id = topIds[i];
         const summary = byId[id];
-        if (!summary || index.subagents.has(id)) continue;
+        if (!summary || index.nested.has(id)) continue;
         if (
           baselineSeeded &&
           knownIds.has(id) &&
@@ -283,7 +284,7 @@ export function createHostAdapter(ctx, options = {}) {
       if (byId) {
         for (const id of dirtyParents) {
           const summary = byId[id];
-          if (!summary || index.subagents.has(id)) continue;
+          if (!summary || index.nested.has(id)) continue;
           if (evaluateTopSession(snapshot, statusMap, id, summary, viewedTopId, at)) dirtyStorage = true;
         }
       }
@@ -387,7 +388,7 @@ export function createHostAdapter(ctx, options = {}) {
     const snapshot = ctx.sessions.list.getSnapshot(), id = current(), at = clock();
     syncCompletionState(snapshot, sessionStatus.getSnapshot(), id, at);
 
-    const cleaned = history.filter(item => !isSubagent(snapshot, item));
+    const cleaned = history.filter(item => !isNested(snapshot, item));
     let historyChanged = cleaned.length !== history.length;
     let timesChanged = false;
     if (historyChanged) {
@@ -395,7 +396,7 @@ export function createHostAdapter(ctx, options = {}) {
       visitTimes = rememberVisit(visitTimes, '', at, history);
       timesChanged = true;
     }
-    const targetId = isSubagent(snapshot, id)
+    const targetId = isNested(snapshot, id)
       ? resolveSessionTarget(snapshot, id)
       : (snapshot?.byId?.[id] ? id : undefined);
     if (targetId && targetId !== recordedId) {
@@ -417,7 +418,7 @@ export function createHostAdapter(ctx, options = {}) {
     }
     observedId = id;
     let binding;
-    try { binding = id && !isSubagent(snapshot, id) ? ctx.sessions.binding(id) : undefined; } catch { /* Mount is still resolving. */ }
+    try { binding = id && !isNested(snapshot, id) ? ctx.sessions.binding(id) : undefined; } catch { /* Mount is still resolving. */ }
     if (binding !== observedBinding) {
       stopCurrent(); observedBinding = binding;
       stopCurrent = binding ? watch(binding) : () => {};
@@ -488,7 +489,7 @@ export function createHostAdapter(ctx, options = {}) {
       for (let i = 0; i < topIds.length; i++) {
         const id = topIds[i];
         const summary = byId[id];
-        if (!summary || index.subagents.has(id) || excluded?.has(id)) continue;
+        if (!summary || index.nested.has(id) || excluded?.has(id)) continue;
         if (id === activeCurrent || summary.blank !== true || summary.retainedBy?.draft > 0 || cachedDraft(id, summary)) {
           if (++count >= 2) return true;
         }
@@ -510,7 +511,7 @@ export function createHostAdapter(ctx, options = {}) {
     },
     exists: id => {
       const snapshot = ctx.sessions.list.getSnapshot();
-      return Boolean(snapshot?.byId?.[id]) && !isSubagent(snapshot, id) && !(ctx.workspaces.list.getSnapshot().archivedSessionIds || []).includes(id);
+      return Boolean(snapshot?.byId?.[id]) && !isNested(snapshot, id) && !(ctx.workspaces.list.getSnapshot().archivedSessionIds || []).includes(id);
     },
     theme: () => ctx.theme.getTheme().active.colorScheme === 'dark' ? 'dark' : 'light',
     row(id) {

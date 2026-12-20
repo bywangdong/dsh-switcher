@@ -1,6 +1,6 @@
 # DSH 适配与验证
 
-最早的桌面验证使用 DeepSeek Harness 0.2.1-rc.2，本次适配核对 macOS 桌面版 0.2.3-alpha.2。生产入口为 `src/plugin/client.js`，构建产物为 `lib/client.js`。
+最早的桌面验证使用 DeepSeek Harness 0.2.1-rc.2，本次适配核对 macOS 桌面版 0.3.0-rc.4。生产入口为 `src/plugin/client.js`，构建产物为 `lib/client.js`。
 
 ## 公共服务边界
 
@@ -10,6 +10,7 @@
 | 空闲状态行的最近更新时间 | `sessions.list.byId[id].updatedAt`，接受 ISO 字符串、毫秒或秒；0.1.10 起使用，客户端快照里的实际格式未在宿主核对 |
 | 当前会话 | `sidebarRight.mounted` |
 | 项目名称与归属 | `workspaces.list.items[].title / sessionIds`；未分组回退 `sessions.list.byId[id].cwd` 目录名 |
+| 主会话范围 | 根据会话的 `origin` 隐藏侧边对话（`side`）与子代理（`subagent`），保留带父会话的普通分支与回退分支（`rewind`）。侧边对话以主会话定位，不计入子代理状态汇总。 |
 | 归档排除 | `workspaces.list.archivedSessionIds` |
 | 运行、等待用户、未读结果 | `uiSession.sessionStatus`。DSH 0.2.3 的 `readingReady` 首次就绪后，普通会话跟随宿主的 `completionUnread` 与 `completionFailed`。旧宿主及子代理汇总提醒保留本地驻留消读。 |
 | 最新用户输入 | 保留的 Session `eventSource` 中最后一条人类 `user/message` |
@@ -21,6 +22,12 @@
 | 明暗主题 | `theme.getTheme()` 与 `theme/change` |
 
 当前会话借用宿主引用。浮层显示后，四款状态优先版式以 `connection: false` 读取其他候选的草稿，B2 和分签连接历史以显示最后输入。关闭或卸载时释放预览引用。一次切换期间候选顺序冻结，标题和状态实时更新。删除或归档候选会取消当前切换。
+
+## 0.1.14-dev.11 验证（2026-12-20）
+
+- macOS DSH 0.3.0-rc.4 使用隔离数据目录和合成会话，与 Shortcutter 0.1.46 同时加载。验证 Ctrl+Tab 预览、Esc 取消和松键切换，候选不包含侧边对话，普通回退分支可选。
+- DSH Web 宿主验证中英文、明暗主题和 480px 窄窗。单元测试另覆盖索引、历史记录、候选数量、确认时校验及未读提醒。
+- 未在日常数据上创建侧边对话，也未调用模型。
 
 ## 0.1.14-dev.10 验证（2026-11-26）
 

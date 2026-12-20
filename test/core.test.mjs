@@ -43,6 +43,22 @@ test('unused blank sessions cannot displace real recent conversations', () => {
   assert.deepEqual(candidates(snapshot, [], ['empty'], 'current'), ['current', 'real']);
   assert.deepEqual(candidates(snapshot, [], ['empty'], 'current', ['empty']), ['current', 'empty', 'real']);
 });
+test('side conversations anchor to the main row without becoming candidates or subagent reminders', () => {
+  const byId = {
+    main: {}, side: { origin: 'side', parentId: 'main', retainedBy: { draft: 1 } },
+    nested: { origin: 'side', parentId: 'side' }, orphan: { origin: 'side', parentId: 'gone' },
+    branch: { origin: 'rewind', parentId: 'main' },
+  };
+  const list = { ids: Object.keys(byId), byId };
+  assert.equal(isSubagentSession(list, 'side'), false);
+  assert.equal(resolveSessionTarget(list, 'nested'), 'main');
+  assert.equal(resolveSessionTarget(list, 'orphan'), undefined);
+  assert.equal(resolveSessionTarget(list, 'branch'), 'branch');
+  const statuses = new Map([['side', { running: true, completionUnread: true }]]);
+  assert.deepEqual(candidates(list, [], ['side', 'orphan', 'branch'], 'nested', ['side'], { statuses }), ['main', 'branch']);
+  assert.deepEqual(aggregateSessionStatus(list, statuses, 'main'), aggregateSessionStatus(list, new Map(), 'main'));
+});
+
 test('subagents never enter candidates, resolve to their root parent, and ordinary forks stay switchable', () => {
   const snapshot = {
     ids: ['a', 'b', 'subListed', 'subDepth', 'legacyFork', 'cleanFork'],
