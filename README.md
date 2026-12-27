@@ -4,10 +4,11 @@ DeepSeek Harness 的会话切换和历史搜索面板。可以独立使用，也
 
 ## 使用
 
-### 最近会话快切
+### 最近会话与项目快切
 
 - 轻按 `Ctrl + Tab` 回到上一个会话。按住 Ctrl 超过 140 毫秒显示原来的单排横卡，继续按 `Tab` 或 `Shift + Tab` 循环选择，松开 Ctrl 打开选中项。按 `Esc` 取消，按 `Enter` 或点击卡片确认。
 - 保留当前会话。默认按热工作集显示 3～5 张卡片，会话不足时按实际数量展示。候选范围和卡片版式沿用插件设置。
+- 搭配 `dsh-projects` 0.1.1 及以上版本，在项目协调器中按 `Ctrl + Tab` 只显示项目，每个工作区一张卡片。卡片沿用原来的状态动画，每次只显示一个状态。「新结果」优先于「待处理」，两者都优先于「运行中」。松开 Ctrl 进入选中的项目。只有一个项目时留在原处。普通会话和历史搜索保持原有行为。
 
 ### 历史搜索
 
@@ -51,7 +52,7 @@ DeepSeek Harness 的会话切换和历史搜索面板。可以独立使用，也
 | 快切 | `src/plugin/client.js` | `npm run build:quick` | `dist/quick.js` |
 | 历史搜索 | `src/plugin/search/client.js` | `npm run build:search` | `dist/search.js` |
 
-`npm run build` 生成安装包使用的统一入口。运行 `npm test` 可检查两个模块的边界，并比对快切客户端与 `0.1.14-dev.11` 的文件指纹。
+`npm run build` 生成安装包使用的统一入口。`npm test` 检查两个模块互相独立，并比对历史搜索客户端与 `0.1.14-dev.16` 的文件指纹。
 
 ### 从 Git 地址安装
 
@@ -77,7 +78,7 @@ npm run build
 npm test
 npm run check
 npm run pack:local
-dsh plugin --profile desktop add /absolute/path/to/dsh-switcher/dist/dsh-switcher-0.1.14-dev.16.tgz --offline --ignore-scripts
+dsh plugin --profile desktop add /absolute/path/to/dsh-switcher/dist/dsh-switcher-0.1.14-dev.17.tgz --offline --ignore-scripts
 ```
 
 安装包只有客户端代码、空的宿主入口、插件补丁、包信息和说明。使用官方插件安装路径，不修改 DSH 应用包。针对 DSH **0.2.1-rc.2** 的公开客户端服务开发，目前本机验证平台为 macOS。

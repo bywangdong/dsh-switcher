@@ -6,10 +6,12 @@ export const MODAL_BLOCK_SELECTOR = '[aria-modal="true"], [data-shortcut-modal]:
 
 export function mountSwitcher(container, host, options = {}) {
   const inline = Boolean(options.inline);
+  const isProjectMode = () => host.projectMode?.() === true;
   const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
   let cycle, overlay, panel, list, lens, motion, timer, returnFocus, returnSelection, resize, selectedId, releasePreview = () => {};
   let prefs = normalizePrefs(host.prefs?.()), activeLocale = normalizeLocale(host.locale?.());
-  let composing = false, alive = true, simulated = false, refreshFrame = 0, viewportWidth = 0, scrollPosition = 0, prevLensIndex = -1;
+  let composing = false, alive = true, simulated = false, projectMode = false;
+  let refreshFrame = 0, viewportWidth = 0, scrollPosition = 0, prevLensIndex = -1;
   const rows = new Map(), stops = [];
 
   function listen(target, name, listener, eventOptions) {
@@ -49,7 +51,7 @@ export function mountSwitcher(container, host, options = {}) {
     resize?.disconnect(); resize = undefined; selectedId = undefined; prevLensIndex = -1;
     motion?.destroy(); motion = undefined; overlay?.remove(); overlay = undefined; panel = undefined; list = undefined; lens = undefined; rows.clear();
     try {
-      if (!inline && commit && selected !== original && host.exists(selected)) {
+      if (!inline && commit && selected !== original && projectMode === isProjectMode() && host.exists(selected)) {
         try { host.open(selected); } catch (error) { console.error('[DSH Switcher] Could not open session', error); if (restore) restoreFocus(); }
       } else if (!inline && restore) restoreFocus();
     } finally {
@@ -75,8 +77,9 @@ export function mountSwitcher(container, host, options = {}) {
     if (!overlay) return;
     const copy = uiCopy(activeLocale);
     overlay.lang = activeLocale === 'zh' ? 'zh-CN' : 'en';
-    overlay.setAttribute('aria-label', inline ? copy.previewRegionAria : copy.dialogAria);
-    list?.setAttribute('aria-label', copy.listboxAria);
+    const dialogLabel = projectMode ? copy.projectDialogAria : copy.dialogAria;
+    overlay.setAttribute('aria-label', inline ? copy.previewRegionAria : dialogLabel);
+    list?.setAttribute('aria-label', projectMode ? copy.projectListboxAria : copy.listboxAria);
     for (const node of rows.values()) {
       if (node.hereBadge) node.hereBadge.textContent = copy.hereBadge;
     }
@@ -113,6 +116,14 @@ export function mountSwitcher(container, host, options = {}) {
     syncLens(immediate);
   }
 
+  function cardLabel(row, here) {
+    const copy = uiCopy(activeLocale), sep = copy.listSep;
+    if (projectMode) return row.title + sep + row.label + (here ? copy.currentProjectSuffix : '');
+    if (isStatusFirstEdition(prefs.edition)) return `${row.label}${sep}${row.title}${sep}${row.workspaceName}`;
+    const suffix = prefs.edition === 'split' && here ? copy.hereSuffix : '';
+    return `${row.workspaceName}${sep}${row.title}${sep}${row.label}${suffix}`;
+  }
+
   function buildCards() {
     if (!cycle || !list) return;
     list.textContent = ''; rows.clear(); selectedId = undefined; prevLensIndex = -1;
@@ -125,17 +136,19 @@ export function mountSwitcher(container, host, options = {}) {
       const card = document.createElement('div'); card.className = 'dsh-switcher-card';
       card.id = `${idPrefix}-${index}`; card.setAttribute('role', 'option'); card.setAttribute('aria-selected', 'false');
 
-      const project = document.createElement('span'); project.className = 'dsh-switcher-project';
-      let projectName, chip, hereBadge = null;
-      if (prefs.edition === 'split') {
-        projectName = document.createElement('span'); projectName.className = 'dsh-switcher-project-name';
-        hereBadge = document.createElement('span'); hereBadge.className = 'dsh-switcher-here'; hereBadge.textContent = uiCopy(activeLocale).hereBadge;
-        project.append(projectName, hereBadge);
-      } else {
-        chip = document.createElement('span'); chip.className = 'dsh-ws-chip';
-        projectName = document.createElement('span'); projectName.className = 'dsh-ws-chip-text';
-        chip.append(createFolderIcon(), projectName);
-        project.append(chip);
+      let project, projectName, chip, hereBadge;
+      if (!projectMode) {
+        project = document.createElement('span'); project.className = 'dsh-switcher-project';
+        if (prefs.edition === 'split') {
+          projectName = document.createElement('span'); projectName.className = 'dsh-switcher-project-name';
+          hereBadge = document.createElement('span'); hereBadge.className = 'dsh-switcher-here'; hereBadge.textContent = uiCopy(activeLocale).hereBadge;
+          project.append(projectName, hereBadge);
+        } else {
+          chip = document.createElement('span'); chip.className = 'dsh-ws-chip';
+          projectName = document.createElement('span'); projectName.className = 'dsh-ws-chip-text';
+          chip.append(createFolderIcon(), projectName);
+          project.append(chip);
+        }
       }
 
       const title = document.createElement('span'); title.className = 'dsh-switcher-title';
@@ -145,10 +158,11 @@ export function mountSwitcher(container, host, options = {}) {
       status.append(icon, statusLabel);
 
       let excerpt = null;
-      if (statusFirst) {
+      if (statusFirst || projectMode) {
         const pulseDot = document.createElement('span'); pulseDot.className = 'dsh-pulse-dot'; pulseDot.setAttribute('aria-hidden', 'true');
         status.append(pulseDot);
-        card.append(status, title, project);
+        card.append(status, title);
+        if (project) card.append(project);
       } else {
         excerpt = document.createElement('p'); excerpt.className = 'dsh-switcher-excerpt';
         card.append(project, title, status, excerpt);
@@ -190,7 +204,7 @@ export function mountSwitcher(container, host, options = {}) {
     cancelAnimationFrame(refreshFrame); refreshFrame = 0;
     if (!cycle || !overlay) return;
     // Deletion or archiving cancels the frozen selection instead of opening a stale target.
-    if (!inline && cycle.ids.some(id => !host.exists(id))) { finish(false); return; }
+    if (!inline && (projectMode !== isProjectMode() || cycle.ids.some(id => !host.exists(id)))) { finish(false); return; }
 
     const nextPrefs = normalizePrefs(host.prefs?.());
     const nextIds = inline ? host.candidates() : cycle.ids;
@@ -219,24 +233,19 @@ export function mountSwitcher(container, host, options = {}) {
       applyLocaleAttributes();
     }
 
-    const theme = host.theme(), current = host.current(), statusFirst = isStatusFirstEdition(prefs.edition);
-    const copy = uiCopy(activeLocale), sep = copy.listSep;
+    const theme = host.theme(), current = host.current();
     const retitled = [], truncChecks = [];
     if (overlay.dataset.theme !== theme) overlay.dataset.theme = theme;
 
     for (const id of cycle.ids) {
       const row = host.row(id), node = rows.get(id), old = node.value || {}, here = id === current;
-      const label = statusFirst
-        ? `${row.label}${sep}${row.title}${sep}${row.workspaceName}`
-        : prefs.edition === 'b2'
-          ? `${row.workspaceName}${sep}${row.title}${sep}${row.label}`
-          : `${row.workspaceName}${sep}${row.title}${sep}${row.label}${here ? copy.hereSuffix : ''}`;
+      const label = cardLabel(row, here);
       const text = row.text || row.placeholder || '', shortLabel = row.shortLabel || row.label;
 
       if (node.label !== label) { node.card.setAttribute('aria-label', label); node.label = label; }
       if (node.here !== here) { node.card.dataset.current = String(here); node.here = here; }
 
-      if (row.workspaceName !== old.workspaceName) {
+      if (node.projectName && row.workspaceName !== old.workspaceName) {
         node.projectName.textContent = row.workspaceName;
         if (prefs.edition === 'split') node.project.title = row.workspaceName;
         else truncChecks.push({ measure: node.projectName, target: node.chip || node.project, text: row.workspaceName, multiline: false });
@@ -322,6 +331,7 @@ export function mountSwitcher(container, host, options = {}) {
   }
 
   function retainPreview() {
+    if (projectMode) return;
     const previous = releasePreview;
     releasePreview = host.preview(cycle.ids, { includeHistory: !isStatusFirstEdition(prefs.edition) });
     previous();
@@ -346,6 +356,7 @@ export function mountSwitcher(container, host, options = {}) {
     if (cycle) { cycle.step(direction); renderSelection(); scrollSelected(); return; }
     const ids = host.candidates();
     if (ids.length < 2) return;
+    projectMode = isProjectMode();
     prefs = normalizePrefs(host.prefs?.());
     activeLocale = normalizeLocale(host.locale?.());
     simulated = demo || inline;
@@ -361,6 +372,7 @@ export function mountSwitcher(container, host, options = {}) {
     const anchor = typeof host.activeSession === 'function' ? host.activeSession() : host.current();
     cycle = new SwitchCycle(ids, anchor, direction);
     overlay = document.createElement('div'); overlay.className = 'dsh-switcher'; overlay.dataset.revealed = 'false';
+    if (projectMode) overlay.dataset.projects = 'true';
     overlay.dataset.pointer = inline ? 'mouse' : 'keyboard';
     overlay.dataset.theme = host.theme();
     applyPrefsAttributes();

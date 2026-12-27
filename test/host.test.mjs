@@ -24,6 +24,65 @@ function readingHost(rows, { mounted = 'a', ready = true, statuses = new Map(), 
   return { ctx, list, readingReady, sessionStatus, current, start };
 }
 
+test('project mode filters the full catalog before applying the working-set limit and opens the coordinator', () => {
+  const now = Date.now();
+  const workers = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [
+    'worker-' + index, { displayTitle: 'Thread ' + index, updatedAt: now, running: true },
+  ]));
+  const { start, ctx, current } = readingHost({
+    a: { displayTitle: 'Coordinator title', blank: true },
+    ...workers,
+    b: { blank: true }, c: { running: true }, d: {}, e: {}, f: {},
+  });
+  let connect, disconnect;
+  const opened = [];
+  ctx.uiWorkspace = { openSession: id => opened.push(['session', id]) };
+  ctx.inject = (deps, apply) => {
+    assert.deepEqual(deps, ['projectSwitcher']);
+    connect = source => apply({ projectSwitcher: source, effect(setup) { disconnect = setup(); } });
+    return { dispose() { disconnect(); } };
+  };
+  const host = start();
+  assert.equal(host.projectMode(), false);
+  assert.deepEqual(host.candidates(), ['a', 'worker-0', 'worker-1', 'worker-2', 'worker-3']);
+  const selected = store(new Map([
+    ['a', { title: 'Orchid' }], ['b', { title: 'Lumen' }],
+    ['c', { title: 'Iris', running: true }], ['d', { title: 'River', running: true, notice: { kind: 'unread', label: '新结果' } }],
+    ['e', { title: 'Dawn', running: true, notice: { kind: 'attention', label: '待处理' } }], ['f', { title: 'Poppy' }],
+  ]));
+  connect({
+    targets: selected.getSnapshot,
+    subscribe: selected.subscribe,
+    open: id => opened.push(['project', id]),
+  });
+  assert.equal(host.projectMode(), true);
+  assert.equal(host.canPreview(), true);
+  assert.deepEqual(host.candidates(), ['a', 'd', 'e']);
+  assert.equal(host.row('a').title, 'Orchid');
+  assert.equal(host.row('a').kind, 'idle');
+  assert.equal(host.row('c').kind, 'running');
+  assert.equal(host.row('d').kind, 'unread');
+  assert.equal(host.row('d').shortLabel, '新结果');
+  assert.equal(host.row('e').kind, 'approval');
+  assert.equal(host.row('e').shortLabel, '待处理');
+  assert.equal(host.exists('worker-0'), false);
+  host.open('e');
+  selected.set(new Map([['a', { title: 'Orchid' }], ['b', { title: 'Lumen' }]]));
+  assert.deepEqual(host.candidates(), ['a', 'b'], 'blank coordinators remain switchable');
+  assert.equal(host.exists('e'), false);
+  selected.set(new Map([['a', { title: 'Orchid' }]]));
+  assert.equal(host.canPreview(), false);
+  assert.deepEqual(host.candidates(), ['a']);
+  selected.set(undefined);
+  current.set('worker-1');
+  assert.equal(host.projectMode(), false);
+  assert.ok(host.candidates().includes('worker-0'));
+  host.open('worker-0');
+  assert.deepEqual(opened, [['project', 'e'], ['session', 'worker-0']]);
+  host.destroy();
+  assert.equal(selected.size, 0);
+});
+
 test('native reading baseline supersedes saved marks and follows manual read, unread, and failure on the same card', () => {
   const old = '2000-01-01T00:00:00Z';
   const stored = new Map([['dsh-switcher.activity.v1', JSON.stringify({ unread: ['b'] })]]);

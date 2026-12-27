@@ -543,6 +543,12 @@
 .dsh-switcher[data-title=lead] .dsh-switcher-card[aria-selected=true] .dsh-switcher-title,
 .dsh-switcher[data-title=lead] .dsh-switcher-card[aria-selected=true] .dsh-switcher-title::first-line { color: var(--sw-ink); }
 
+/* The project name replaces the session title. The original status row stays intact. */
+.dsh-switcher[data-edition][data-projects=true] .dsh-switcher-card {
+  height: 102px; grid-template-rows: 22px minmax(0, 1fr);
+  grid-template-areas: 'status' 'title'; gap: 6px; padding: 11px 10px;
+}
+
 /* ==========================================================================
    Selection Lens & Motion Controls
    ========================================================================== */

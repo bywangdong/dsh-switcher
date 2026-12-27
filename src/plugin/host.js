@@ -445,6 +445,21 @@ export function createHostAdapter(ctx, options = {}) {
     ctx.workspaces.list.subscribe(publish),
     ctx.on('theme/change', publish),
   ];
+  let projectSource, targets;
+  const projectTargets = () => {
+    if (targets === undefined) targets = projectSource?.targets() ?? null;
+    return targets;
+  };
+  const invalidateProjects = () => { targets = undefined; publish(); };
+  const projectScope = ctx.inject?.(['projectSwitcher'], scope => {
+    scope.effect(() => {
+      projectSource = scope.projectSwitcher;
+      const stop = projectSource.subscribe(invalidateProjects);
+      invalidateProjects();
+      return () => { stop(); projectSource = undefined; invalidateProjects(); };
+    }, 'dsh-switcher: project targets');
+  });
+  if (projectScope) stops.push(() => projectScope.dispose());
   if (readingReady) stops.push(readingReady.subscribe(() => {
     if (!nativeReading && readingReady.getSnapshot()) onStatusChange();
   }));
@@ -474,8 +489,11 @@ export function createHostAdapter(ctx, options = {}) {
   return {
     current,
     activeSession,
+    projectMode: () => projectTargets() !== null,
     locale: resolveLocale,
     canPreview: () => {
+      const projects = projectTargets();
+      if (projects) return projects.size >= 2;
       const snapshot = ctx.sessions.list.getSnapshot();
       const topIds = Array.isArray(snapshot?.ids) ? snapshot.ids : [];
       if (topIds.length < 2) return false;
@@ -500,6 +518,7 @@ export function createHostAdapter(ctx, options = {}) {
       const snapshot = ctx.sessions.list.getSnapshot();
       const draftIds = [...cache.keys()].filter(id => cachedDraft(id, snapshot.byId?.[id]));
       return candidates(snapshot, ctx.workspaces.list.getSnapshot().archivedSessionIds || [], history, activeSession(), draftIds, {
+        projects: projectTargets(),
         scope: getPrefs()?.scope,
         visitedAt: visitTimes,
         statuses: sessionStatus.getSnapshot(),
@@ -510,6 +529,8 @@ export function createHostAdapter(ctx, options = {}) {
       });
     },
     exists: id => {
+      const projects = projectTargets();
+      if (projects) return projects.has(id);
       const snapshot = ctx.sessions.list.getSnapshot();
       return Boolean(snapshot?.byId?.[id]) && !isNested(snapshot, id) && !(ctx.workspaces.list.getSnapshot().archivedSessionIds || []).includes(id);
     },
@@ -519,10 +540,21 @@ export function createHostAdapter(ctx, options = {}) {
       const statusMap = sessionStatus.getSnapshot();
       const summary = snapshot.byId[id], data = cache.get(id), nowAt = clock();
       const locale = resolveLocale(), copy = uiCopy(locale);
+      const effectiveUpdatedAt = Math.max(sessionTimestamp(summary?.updatedAt), completedAt.get(id) || 0) || summary?.updatedAt;
+      const project = projectTargets()?.get(id);
+      if (project) {
+        const { title, notice, running } = project;
+        if (notice) {
+          const kind = notice.kind === 'attention' ? 'approval' : 'unread';
+          return { id, title, kind, label: notice.label, shortLabel: notice.label };
+        }
+        const display = sessionPresentation({ running }, { updatedAt: effectiveUpdatedAt }, false, nowAt, locale);
+        return { id, title, ...display, label: display.shortLabel };
+      }
       const effectiveStatus = aggregateSessionStatus(snapshot, statusMap, id, nativeReading
         ? { childUnreadIds: childUnread }
         : { unread: localUnread.has(id) || Boolean(statusMap.get(id)?.completionUnread && foregroundViewedId(snapshot, current()) !== id) });
-      const effectiveUpdatedAt = Math.max(sessionTimestamp(summary?.updatedAt), completedAt.get(id) || 0) || summary?.updatedAt;
+      const draft = summary?.retainedBy?.draft > 0 || cachedDraft(id, summary);
       const text = data?.attachmentOnly ? copy.sentAttachment : (data?.text || '');
       return {
         id,
@@ -530,7 +562,7 @@ export function createHostAdapter(ctx, options = {}) {
         workspaceName: sessionWorkspaceName(ctx.workspaces.list.getSnapshot(), id, summary, locale),
         text,
         placeholder: data?.error ? copy.inputError : data?.ready ? copy.inputEmpty : copy.inputLoading,
-        ...sessionPresentation(effectiveStatus, { updatedAt: effectiveUpdatedAt }, summary?.retainedBy?.draft > 0 || cachedDraft(id, summary), nowAt, locale),
+        ...sessionPresentation(effectiveStatus, { updatedAt: effectiveUpdatedAt }, draft, nowAt, locale),
       };
     },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
@@ -561,7 +593,10 @@ export function createHostAdapter(ctx, options = {}) {
       publish();
       return release;
     },
-    open: id => ctx.uiWorkspace.openSession(id),
+    open(id) {
+      if (projectTargets()) projectSource.open(id);
+      else ctx.uiWorkspace.openSession(id);
+    },
     destroy() {
       disposed = true; clearDwell(); stopCurrent();
       for (const release of [...previewOwners]) release();

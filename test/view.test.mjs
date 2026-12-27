@@ -82,7 +82,7 @@ function domEnvironment(t) {
     return out;
   }
 
-  return { Node, doc, win, findAll, flushFrames() { const fns = [...frames.values()]; frames.clear(); fns.forEach(fn => fn(performance.now())); } };
+  return { Node, doc, win, findAll, flushFrames(at = performance.now()) { const fns = [...frames.values()]; frames.clear(); fns.forEach(fn => fn(at)); } };
 }
 
 test('mountSwitcher switches cleanly across Status-First, B2, and Split editions and positions the lens', async t => {
@@ -183,6 +183,84 @@ test('mountSwitcher switches cleanly across Status-First, B2, and Split editions
   assert.deepEqual(historyRequests, [false, true, false]);
   assert.equal(releases, 3);
   assert.equal(container.children.length, 0);
+});
+
+test('project cards retain the animated status icon across editions and cancel if project mode ends', async t => {
+  const env = domEnvironment(t);
+  const container = new env.Node();
+  const opened = [];
+  let projects = true, edition = 'b2', locale = 'zh';
+  let status = { kind: 'running', label: 'Running' };
+  const host = {
+    current: () => 'a',
+    projectMode: () => projects,
+    locale: () => locale,
+    prefs: () => ({ edition }),
+    candidates: () => ['a', 'b', 'c'],
+    exists: () => true,
+    theme: () => 'light',
+    row: id => ({ title: 'Project ' + id, ...status }),
+    preview: () => assert.fail('no session preview should be retained'),
+    subscribe: () => () => {},
+    open: id => opened.push(id),
+  };
+  const sw = mountSwitcher(container, host);
+  sw.begin(1, true);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const overlay = container.children[0];
+  const find = name => env.findAll(overlay, n => n.className === 'dsh-switcher-' + name);
+  assert.equal(overlay.getAttribute('aria-label'), '切换项目');
+  assert.equal(find('list')[0].getAttribute('aria-label'), '最近项目');
+  assert.equal(find('card')[1].getAttribute('aria-selected'), 'true');
+  locale = 'en';
+  for (edition of ['b2', 'kibutsu', 'split', 'sujian', 'jiechi', 'moyun']) {
+    sw.refresh();
+    assert.equal(overlay.getAttribute('aria-label'), 'Switch project');
+    assert.equal(find('card')[0].getAttribute('aria-label'), 'Project a, Running, current project');
+    assert.equal(find('card')[1].getAttribute('aria-label'), 'Project b, Running');
+    assert.equal(find('icon').length, 3);
+    assert.equal(find('status').length, 3);
+    for (const icon of find('icon')) {
+      assert.equal(icon.children[0].dataset.iconFamily, '11');
+      assert.equal(icon.children[0].dataset.state, 'running');
+    }
+    assert.deepEqual(find('title').map(node => node.textContent), ['Project a', 'Project b', 'Project c']);
+    assert.equal(find('project').length, 0);
+    assert.equal(find('excerpt').length, 0);
+  }
+  const message = find('status-label')[1], svg = find('icon')[1].children[0];
+  const before = svg.children.map(path => path.getAttribute('d'));
+  env.flushFrames(performance.now() + 250);
+  assert.notDeepEqual(svg.children.map(path => path.getAttribute('d')), before);
+  status = { kind: 'unread', label: 'New result' };
+  sw.refresh();
+  assert.equal(message.textContent, 'New result');
+  assert.equal(svg.dataset.state, 'unread');
+  assert.equal(find('card')[1].getAttribute('aria-label'), 'Project b, New result');
+  status = { kind: 'approval', label: 'Needs attention' };
+  sw.refresh();
+  assert.equal(svg.dataset.state, 'approval');
+  assert.equal(message.textContent, 'Needs attention');
+  status = { kind: 'idle', label: '10m ago', recency: 'fresh' };
+  sw.refresh();
+  assert.equal(find('icon')[1].children[0], svg);
+  assert.equal(svg.dataset.state, 'idle-fresh');
+  assert.equal(message.textContent, '10m ago');
+  assert.equal(find('card')[1].getAttribute('aria-selected'), 'true');
+  sw.commit();
+  sw.begin(-1);
+  sw.commit();
+  assert.deepEqual(opened, ['b', 'c']);
+  sw.begin(1);
+  projects = false;
+  sw.commit();
+  assert.deepEqual(opened, ['b', 'c'], 'keyup before the next render cannot open a session in the wrong mode');
+  projects = true;
+  sw.begin(1);
+  projects = false;
+  sw.refresh();
+  assert.equal(sw.active, false);
+  sw.destroy();
 });
 
 test('mountSettingsPanel renders 6 editions, 3 ink modes, 5 motions, and isolated inline preview', t => {

@@ -28,11 +28,10 @@ test('history declares its own status scope on DSH hosts with a nested service',
   assert.equal(started.length, 2);
 });
 
-test('the original Ctrl+Tab client stays byte-identical to the 0.1.14-dev.11 release', async () => {
-  const source = await quickClient();
-  assert.equal(createHash('sha256').update(source).digest('hex'),
-    'be90fe7c1bd8f5be3535fbe9ef5290ff2f121df217774956a172b86067d4cc16');
-  assert.doesNotMatch(source, /dsh-session-search|dsh-picker|dsh-history|dsh-switcher:search/);
+test('project switching leaves the 0.1.14-dev.16 history client byte-identical', async () => {
+  assert.equal(createHash('sha256').update(await historyClient()).digest('hex'),
+    '725588b30ca9ee1ccdeebe988105629b6b28a18ef77ecd530108e20f274e163d');
+  assert.doesNotMatch(await quickClient(), /dsh-session-search|dsh-picker|dsh-history|dsh-switcher:search/);
 });
 
 test('the two standalone clients keep their own factories, styles and imports', async () => {

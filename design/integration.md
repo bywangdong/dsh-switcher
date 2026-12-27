@@ -15,7 +15,8 @@
 | 运行、等待用户、未读结果 | `uiSession.sessionStatus`。DSH 0.2.3 的 `readingReady` 首次就绪后，普通会话跟随宿主的 `completionUnread` 与 `completionFailed`。旧宿主及子代理汇总提醒保留本地驻留消读。 |
 | 最新用户输入 | 保留的 Session `eventSource` 中最后一条人类 `user/message` |
 | 草稿 | 输入框的 `draft` 与 `attachmentIds`，以及列表中尚未预览会话的 `retainedBy.draft` |
-| 切换动作 | `uiWorkspace.openSession(id)` |
+| 项目快切 | `dsh-projects` 的 `projectSwitcher.targets()` 提供项目名、运行状态和可选的「新结果」或「待处理」提醒。先按项目过滤，再应用最近访问和数量限制。项目卡片共用会话状态动画，省略会话预览。 |
+| 切换动作 | 项目使用 `projectSwitcher.open(id)`，普通会话使用 `uiWorkspace.openSession(id)` |
 | 桌面快捷键 | 主文档捕获 `keydown` / `keyup`，同一事件链处理完整手势 |
 | 浮层 | `slots` 的 `shell.overlay` |
 | 插件详情页配置面板 | `slots` 的 `plugins.bundle.config`（`key: 'dsh-switcher'`），偏好存本机 `localStorage`（`dsh-switcher.prefs.v1`） |

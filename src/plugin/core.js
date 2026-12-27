@@ -31,6 +31,9 @@ export const UI_COPY = Object.freeze({
     previewRegionAria: '切换器实时预览',
     dialogAria: '切换会话',
     listboxAria: '最近会话',
+    projectDialogAria: '切换项目',
+    projectListboxAria: '最近项目',
+    currentProjectSuffix: '，当前项目',
     configSummary: '候选会话范围、卡片版式与状态动效设置',
     cfgHeading: '会话范围、版式与动效',
     cfgSub: '切换立即生效并保存在当前设备；随时按 Ctrl+Tab 可在真实会话中检验手感。',
@@ -63,6 +66,9 @@ export const UI_COPY = Object.freeze({
     previewRegionAria: 'Switcher live preview',
     dialogAria: 'Switch session',
     listboxAria: 'Recent sessions',
+    projectDialogAria: 'Switch project',
+    projectListboxAria: 'Recent projects',
+    currentProjectSuffix: ', current project',
     configSummary: 'Session scope, card layout, and status motion settings',
     cfgHeading: 'Session Scope, Layout & Motion',
     cfgSub: 'Changes apply immediately on this device. Press Ctrl+Tab anytime to test with real sessions.',
@@ -351,13 +357,15 @@ export function candidates(snapshot, archived, history, current, draftIds = [], 
   const excluded = archived?.length ? new Set(archived) : null;
   const drafts = new Set(draftIds);
   const activeCurrent = resolveSessionTarget(snapshot, current);
+  const projects = options.projects;
   const available = [];
   for (let i = 0; i < topIds.length; i++) {
     const id = topIds[i];
     const summary = byId[id];
-    if (!summary || excluded?.has(id) || index.nested.has(id)) continue;
+    if (!summary || excluded?.has(id) || index.nested.has(id) || (projects && !projects.has(id))) continue;
     if (summary.retainedBy?.draft > 0) drafts.add(id);
-    if (id === activeCurrent || summary.blank !== true || drafts.has(id)) available.push(id);
+    // A newly enabled coordinator is a switch target even before its first prompt.
+    if (projects || id === activeCurrent || summary.blank !== true || drafts.has(id)) available.push(id);
   }
   if (!available.length) return [];
 
@@ -396,15 +404,17 @@ export function candidates(snapshot, archived, history, current, draftIds = [], 
   const hot = [];
   for (let i = 0; i < ordered.length && hot.length < rule.max; i++) {
     const id = ordered[i];
-    if (id === activeCurrent) { hot.push(id); continue; }
-    const ownStatus = statusIsMap ? statusMap.get(id) : statusMap?.[id];
-    const effective = aggregateSessionStatus(
-      snapshot,
-      statusMap,
-      id,
-      unreadSet ? { unread: unreadSet.has(id) || Boolean(ownStatus?.completionUnread) } : { childUnreadIds: options?.childUnreadIds },
-    );
-    if (isSessionActive(effective, byId[id], drafts.has(id))) { hot.push(id); continue; }
+    if (id === activeCurrent || projects?.get(id)?.notice) { hot.push(id); continue; }
+    if (!projects) {
+      const ownStatus = statusIsMap ? statusMap.get(id) : statusMap?.[id];
+      const effective = aggregateSessionStatus(
+        snapshot,
+        statusMap,
+        id,
+        unreadSet ? { unread: unreadSet.has(id) || Boolean(ownStatus?.completionUnread) } : { childUnreadIds: options?.childUnreadIds },
+      );
+      if (isSessionActive(effective, byId[id], drafts.has(id))) { hot.push(id); continue; }
+    }
     const visited = visitMap ? sessionTimestamp(visitIsMap ? visitMap.get(id) : visitMap[id]) : 0;
     const touched = Math.max(updated.get(id) || 0, visited);
     if (touched > 0 && now - touched <= rule.windowMs) hot.push(id);
