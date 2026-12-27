@@ -28,9 +28,9 @@ test('history declares its own status scope on DSH hosts with a nested service',
   assert.equal(started.length, 2);
 });
 
-test('project switching leaves the 0.1.14-dev.16 history client byte-identical', async () => {
-  assert.equal(createHash('sha256').update(await historyClient()).digest('hex'),
-    '725588b30ca9ee1ccdeebe988105629b6b28a18ef77ecd530108e20f274e163d');
+test('project history leaves the dev.17 Ctrl+Tab client byte-identical', async () => {
+  assert.equal(createHash('sha256').update(await quickClient()).digest('hex'),
+    '54fa5b35be87e7fdac67d18bcc2182122f573c02353e3385a1560066fda9d2ff');
   assert.doesNotMatch(await quickClient(), /dsh-session-search|dsh-picker|dsh-history|dsh-switcher:search/);
 });
 

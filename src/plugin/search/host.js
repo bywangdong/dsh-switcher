@@ -2,14 +2,15 @@ import { pickerCatalog } from './discovery.js';
 
 const SEARCH_VISITS = 'dsh-session-search.visits.v1';
 
-function timestamp(value) {
-  return typeof value === 'number' ? value : Date.parse(value) || 0;
+export function timestamp(value) {
+  if (typeof value === 'number') return value < 1e11 ? value * 1000 : value;
+  return Date.parse(value) || 0;
 }
 
 // DSH lists main sessions separately, but some versions also include child
 // summaries and catalog projections. Use those only to identify the parent
 // and its live activity. A side conversation never contributes activity.
-function searchIndex(snapshot, statuses) {
+function searchIndex(snapshot, statuses, archived) {
   const { ids = [], byId = {}, projectionsBySession = {} } = snapshot;
   const roots = new Set(ids), owners = new Map(), state = new Map();
   for (const [parent, projection] of Object.entries(projectionsBySession)) {
@@ -32,7 +33,7 @@ function searchIndex(snapshot, statuses) {
   }
   for (const id of new Set([...ids, ...owners.keys()])) {
     const parent = root(id);
-    if (!parent || byId[id]?.origin === 'side') continue;
+    if (!parent || archived.has(id) || byId[id]?.origin === 'side') continue;
     const item = state.get(parent) || {};
     const status = statuses?.get(id);
     item.pending ||= status?.pendingInteraction?.kind || !!status?.pendingInteraction;
@@ -44,10 +45,10 @@ function searchIndex(snapshot, statuses) {
   return { root, state };
 }
 
-export function searchPlan(snapshot, workspaces, current, visits, statuses, now = Date.now()) {
-  const { root, state } = searchIndex(snapshot, statuses);
-  const origin = root(current);
+export function searchPlan(snapshot, workspaces, current, visits, statuses) {
   const archived = new Set(workspaces.archivedSessionIds);
+  const { root, state } = searchIndex(snapshot, statuses, archived);
+  const origin = root(current);
   const seen = new Map(visits);
   const dates = new Map();
   const ordered = [];
@@ -59,16 +60,57 @@ export function searchPlan(snapshot, workspaces, current, visits, statuses, now 
     ordered.push(id);
   }
   ordered.sort((a, b) => (seen.get(b) || 0) - (seen.get(a) || 0) || dates.get(b) - dates.get(a));
-  const available = ordered.filter(id => id !== origin);
-  const active = [], remaining = [];
-  for (const id of available) {
-    const live = state.get(id);
-    const recent = Math.max(seen.get(id) || 0, dates.get(id)) >= now - 2 * 60 * 60 * 1000;
-    const promote = recent || live?.pending || live?.running || live?.unread || snapshot.byId[id].retainedBy?.draft ||
-      (id === available[0] && seen.has(id));
-    (promote ? active : remaining).push(id);
+  return { origin, ordered, state };
+}
+
+// Retry only while the host is actively indexing. Cancelling an old query
+// also cancels a pending retry. Never fetch individual chat histories.
+function waitForIndex(delay, signal) {
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+export function messageProvider(sessions) {
+  if (typeof sessions.searchStream === 'function') {
+    return async (query, signal, progress) => {
+      const hits = new Map();
+      const request = { query, archived: 'exclude', expanded: true };
+      for (let attempt = 0; ; attempt++) {
+        if (attempt) {
+          await waitForIndex(attempt * 450, signal);
+          signal.throwIfAborted();
+        }
+        let done;
+        const page = attempt ? { ...request, continuation: true } : request;
+        for await (const frame of sessions.searchStream(page, signal)) {
+          signal.throwIfAborted();
+          if (frame.type === 'done') { done = frame; break; }
+          if (frame.type !== 'matches') continue;
+          const size = hits.size;
+          for (const item of frame.items) hits.set(item.sessionId, item);
+          if (hits.size !== size) progress?.({ items: [...hits.values()] });
+        }
+        signal.throwIfAborted();
+        if (attempt < 2 && done?.complete === false && done.progress?.state === 'indexing') continue;
+        return { items: [...hits.values()], available: done?.available,
+          complete: done?.complete ?? false, hasMore: done?.hasMore };
+      }
+    };
   }
-  return { origin, ordered, cards: active.concat(remaining).slice(0, 5), state };
+  if (typeof sessions.search === 'function') {
+    return async (query, signal) => {
+      const result = await sessions.search(query, signal);
+      if (!result.ok) throw new Error('Session search unavailable');
+      return result.value;
+    };
+  }
 }
 
 export function createSearchSource(ctx, storage) {
@@ -97,24 +139,20 @@ export function createSearchSource(ctx, storage) {
   }
   return {
     load() {
-      const { cards, ordered, origin, snapshot, workspaces, state } = read();
+      const { ordered, origin, snapshot, workspaces, state } = read();
       const lang = /^zh\b/i.test(locale?.getSnapshot?.()?.active || document.documentElement.lang || 'zh') ? 'zh' : 'en';
-      return { cards, catalog: pickerCatalog(ordered, cards, origin, snapshot, workspaces, lang), locale: lang, state };
+      return { catalog: pickerCatalog(ordered, origin, snapshot, workspaces, lang, state), locale: lang };
     },
     theme: () => ctx.theme.getTheme().active.colorScheme === 'dark' ? 'dark' : 'light',
     subscribe(refresh) {
       const stops = [sessions.subscribe(refresh), groups.subscribe(refresh), statuses()?.subscribe?.(refresh),
-        ctx.on?.('theme/change', refresh)];
+        locale?.subscribe?.(refresh), mounted.subscribe(refresh), ctx.on?.('theme/change', refresh)];
       return () => stops.forEach(stop => stop?.());
     },
     open(id) {
       if (id && id !== mounted.getSnapshot() && read().ordered.includes(id)) ctx.uiWorkspace.openSession(id);
     },
-    searchMessages: typeof ctx.sessions.search !== 'function' ? undefined : async (query, signal) => {
-      const result = await ctx.sessions.search(query, signal);
-      if (!result.ok) throw new Error('Session search unavailable');
-      return result.value;
-    },
+    searchMessages: messageProvider(ctx.sessions),
     destroy: stopVisits,
   };
 }

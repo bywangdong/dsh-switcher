@@ -20,7 +20,8 @@ function returnToEditor() {
 }
 
 export function installHistorySearch(ctx, css) {
-  let storage;
+  let storage, preferences;
+  try { preferences = window.localStorage; } catch { /* Order remains local to this opening. */ }
   try { storage = window.sessionStorage; } catch { /* Optional in private browsing. */ }
   const source = createSearchSource(ctx, storage);
   const lifetime = new AbortController();
@@ -67,7 +68,7 @@ export function installHistorySearch(ctx, css) {
       root.addEventListener('pointermove', event => {
         if (event.movementX || event.movementY) root.dataset.pointer = 'mouse';
       });
-      const picker = mountSessionPicker({ panel, data, host: source, close });
+      const picker = mountSessionPicker({ panel, data, host: source, close, preferences });
       current.picker = picker;
       picker.start();
       let frame;
@@ -77,7 +78,10 @@ export function installHistorySearch(ctx, css) {
           frame = undefined;
           if (current?.picker !== picker) return;
           root.dataset.theme = source.theme();
-          if (!picker.refresh(source.load())) close();
+          const next = source.load();
+          root.lang = next.locale;
+          root.setAttribute('aria-label', next.locale === 'zh' ? '搜索会话' : 'Search sessions');
+          if (!picker.refresh(next)) close();
         });
       });
       current.release = () => { if (frame) cancelAnimationFrame(frame); stop(); };

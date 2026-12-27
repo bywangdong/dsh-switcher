@@ -3,7 +3,8 @@ window.__ModuleLoader__.load({
   factory() {
     /* BUILD_DISCOVERY */
     /* BUILD_HOST */
-    /* BUILD_CARDS */
+    /* BUILD_MODEL */
+    /* BUILD_ICONS */
     /* BUILD_PICKER */
     /* BUILD_SHORTCUTS */
     /* BUILD_CONTROLLER */

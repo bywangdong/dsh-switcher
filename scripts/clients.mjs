@@ -16,7 +16,7 @@ async function compile(folder, modules, sheet, constant) {
 export const quickClient = () => compile('',
   ['core', 'motion', 'host', 'keyboard', 'view', 'settings'], 'switcher.css', 'SWITCHER_CSS');
 export const historyClient = () => compile('search/',
-  ['discovery', 'host', 'cards', 'picker', 'shortcuts', 'controller'], 'picker.css', 'SEARCH_CSS');
+  ['discovery', 'host', 'model', 'icons', 'picker', 'shortcuts', 'controller'], 'picker.css', 'SEARCH_CSS');
 
 // DSH accepts one ./client registration per package. Retain the two factories
 // verbatim, dropping only their standalone registration calls.

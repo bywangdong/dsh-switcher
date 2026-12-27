@@ -1,6 +1,6 @@
 # DSH 适配与验证
 
-最早的桌面验证使用 DeepSeek Harness 0.2.1-rc.2，本次适配核对 macOS 桌面版 0.3.0-rc.4。生产入口为 `src/plugin/client.js`，构建产物为 `lib/client.js`。
+最早的桌面验证使用 DeepSeek Harness 0.2.1-rc.2，历史搜索适配核对 0.4.0-rc.1。生产入口为 `src/plugin/client.js`，构建产物为 `lib/client.js`。
 
 ## 公共服务边界
 
@@ -23,6 +23,13 @@
 | 明暗主题 | `theme.getTheme()` 与 `theme/change` |
 
 当前会话借用宿主引用。浮层显示后，四款状态优先版式以 `connection: false` 读取其他候选的草稿，B2 和分签连接历史以显示最后输入。关闭或卸载时释放预览引用。一次切换期间候选顺序冻结，标题和状态实时更新。删除或归档候选会取消当前切换。
+
+## 0.1.14-dev.18 项目分栏搜索
+
+- 搜索独立使用 `workspaces.list` 的 `workspaceId` 和 `sessionIds`、`sessions.list`、`uiSession.sessionStatus`。工作区全量主会话决定状态计数。搜索和项目限定只改变可见结果。访问历史在 `sessionStorage`，排序偏好在 `localStorage` 的 `dsh-session-search.order.v1`。
+- 输入防抖 170ms。优先消费 `sessions.searchStream` 的 `matches` 和 `done`，请求宿主允许的扩展结果窗口。只有索引仍在构建时至多继续两次。更换查询或卸载立即取消。旧宿主使用 `sessions.search`。正文片段仅用于预览，确认后由 `uiWorkspace.openSession` 打开会话。
+- 用 macOS 桌面包内的 DSH 0.4.0-rc.1 CLI，在隔离的 Web 配置中安装插件并加载三组自建会话。按 Web 的会话搜索绑定 `⌥⌘K` 打开分栏，验证纯正文跨项目命中、项目名与正文组合、限定范围、键盘选中和实际打开对应会话。另用打包客户端和合成状态核对浅色、深色、窄窗、图标计数、消读重排、逐条定位及排序记忆。两类验证均未模拟 macOS 桌面系统级快捷键转发。
+- 原有横卡和推荐列表的历史搜索基线可在 `398cbd0` 查看。Ctrl+Tab 与历史搜索分开构建，测试锁定此次改动前的快切客户端。
 
 ## 0.1.14-dev.11 验证（2026-12-20）
 
