@@ -5,7 +5,7 @@
 // - 'orbital': rotating chasing arcs on `running` + 1.45s bracket pulse on `approval`.
 // - 'classic': original family-11 geometry, timing and damped morphs.
 // - 'off': static poses across all states, zero RAF frames.
-export function createFivebeatMotion(initialMode = 'classic') {
+export function createFivebeatMotion(initialMode = 'classic', fallbackDoc = document) {
   const ns = 'http://www.w3.org/2000/svg';
   const pointsCount = 12, slotsCount = 8, tau = Math.PI * 2;
   const items = new Set();
@@ -199,10 +199,11 @@ export function createFivebeatMotion(initialMode = 'classic') {
   return {
     get mode() { return mode; },
     mount(host, kind, draft) {
-      const svg = document.createElementNS(ns, 'svg');
+      const doc = host?.ownerDocument || fallbackDoc;
+      const svg = doc.createElementNS(ns, 'svg');
       svg.setAttribute('viewBox', '0 0 32 32'); svg.setAttribute('aria-hidden', 'true'); svg.dataset.iconFamily = '11';
-      const paths = Array.from({ length: slotsCount }, () => { const p = document.createElementNS(ns, 'path'); svg.append(p); return p; });
-      const badge = document.createElementNS(ns, 'path');
+      const paths = Array.from({ length: slotsCount }, () => { const p = doc.createElementNS(ns, 'path'); svg.append(p); return p; });
+      const badge = doc.createElementNS(ns, 'path');
       badge.setAttribute('d', 'M24.1 26.4 L27.4 23.1'); badge.setAttribute('stroke-width', '1.8'); svg.append(badge); host.append(svg);
       const phaseOffset = (seq++ % 5) * 1.15;
       const initialTime = mode === 'classic' || isOff() ? .65 : (performance.now() - start) / 1000;

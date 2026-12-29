@@ -27,8 +27,8 @@ const PICKER_COPY = {
   },
 };
 
-function pickerElement(tag, name, text) {
-  const el = document.createElement(tag);
+function pickerElement(tag, name, text, doc = document) {
+  const el = doc.createElement(tag);
   el.className = 'dsh-picker-' + name;
   if (tag === 'button') { el.type = 'button'; el.tabIndex = -1; }
   if (text) el.textContent = text;
@@ -37,6 +37,7 @@ function pickerElement(tag, name, text) {
 
 function highlightMatch(target, text, terms) {
   if (!terms.length) { target.textContent = text; return; }
+  const doc = target.ownerDocument || document;
   const folded = text.toLowerCase();
   let pos = 0;
   while (pos < text.length) {
@@ -46,7 +47,7 @@ function highlightMatch(target, text, terms) {
       if (hit >= 0 && (index < 0 || hit < index)) { index = hit; length = term.length; }
     }
     if (index < 0) { target.append(text.slice(pos)); break; }
-    target.append(text.slice(pos, index), pickerElement('mark', 'match', text.slice(index, index + length)));
+    target.append(text.slice(pos, index), pickerElement('mark', 'match', text.slice(index, index + length), doc));
     pos = index + length;
   }
 }
@@ -91,6 +92,7 @@ function revealOption(list, node) {
 }
 
 export function mountSessionPicker({ panel, data, host, close, preferences }) {
+  const doc = panel.ownerDocument || document;
   const orderKey = 'dsh-session-search.order.v1';
   let priority = true;
   try { priority = preferences?.getItem(orderKey) !== 'recent'; } catch { /* Optional preference. */ }
@@ -98,8 +100,8 @@ export function mountSessionPicker({ panel, data, host, close, preferences }) {
   const lookup = host.searchMessages && pickerLookup(host.searchMessages, model);
   let locale = data.locale, copy = PICKER_COPY[locale];
   let terms = [], caption = '', composing = false, closed = false, hoverTimer, waiting;
-  const el = pickerElement;
-  const icon = pickerIcon;
+  const el = (tag, name, text) => pickerElement(tag, name, text, doc);
+  const icon = (name, size) => pickerIcon(name, size, doc);
   const makeButton = (name, click) => {
     const button = el('button', name);
     button.addEventListener('click', click);
@@ -165,7 +167,7 @@ export function mountSessionPicker({ panel, data, host, close, preferences }) {
   }
 
   function paintProjects() {
-    const fragment = document.createDocumentFragment();
+    const fragment = doc.createDocumentFragment();
     model.projects.forEach((project, index) => {
       const line = el('div', 'project-line'), selected = index === model.projectIndex;
       const option = makeButton('project', () => scopeTo(model.scope === project.id ? undefined : project.id));
@@ -241,7 +243,7 @@ export function mountSessionPicker({ panel, data, host, close, preferences }) {
 
   // Only materialize the visible portion of a long project, plus a buffer.
   function appendRows(end) {
-    const fragment = document.createDocumentFragment();
+    const fragment = doc.createDocumentFragment();
     for (let i = results.childElementCount; i < Math.min(model.rows.length, end); i++) {
       fragment.append(sessionRow(model.rows[i], i));
     }
@@ -311,7 +313,8 @@ export function mountSessionPicker({ panel, data, host, close, preferences }) {
     revealOption(results, selectedRow);
   }
   // The project column becomes a horizontal strip in a narrow window.
-  const observer = new ResizeObserver(revealSelection);
+  const Observer = doc.defaultView?.ResizeObserver || ResizeObserver;
+  const observer = new Observer(revealSelection);
 
   function paint(preserve = false) {
     stopHover();

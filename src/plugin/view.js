@@ -4,11 +4,25 @@ import { installSwitcherKeyboard } from './keyboard.js';
 
 export const MODAL_BLOCK_SELECTOR = '[aria-modal="true"], [data-shortcut-modal]:not([role="dialog"])';
 
+function resolveOverlayDocument(source = document) {
+  if (!source || typeof source.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return source;
+  const detail = { target: source };
+  source.dispatchEvent(new CustomEvent('dsh:overlay-document', { detail }));
+  return detail.target && detail.target.body ? detail.target : source;
+}
+
+function hasBlockingModal() {
+  if (document.querySelector(MODAL_BLOCK_SELECTOR)) return true;
+  const portalDoc = resolveOverlayDocument(document);
+  return portalDoc !== document && !!portalDoc.querySelector?.(MODAL_BLOCK_SELECTOR);
+}
+
 export function mountSwitcher(container, host, options = {}) {
   const inline = Boolean(options.inline);
   const isProjectMode = () => host.projectMode?.() === true;
   const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-  let cycle, overlay, panel, list, lens, motion, timer, returnFocus, returnSelection, resize, selectedId, releasePreview = () => {};
+  let cycle, overlay, panel, list, lens, motion, timer, blurTimer = 0, returnFocus, returnSelection, resize, selectedId, releasePreview = () => {};
+  let activeDoc = document, portalCleanup = null;
   let prefs = normalizePrefs(host.prefs?.()), activeLocale = normalizeLocale(host.locale?.());
   let composing = false, alive = true, simulated = false, projectMode = false;
   let refreshFrame = 0, viewportWidth = 0, scrollPosition = 0, prevLensIndex = -1;
@@ -23,18 +37,22 @@ export function mountSwitcher(container, host, options = {}) {
     ? `idle-${row.recency}`
     : row.kind;
 
-  function createFolderIcon() {
+  function createFolderIcon(doc = activeDoc) {
     const ns = 'http://www.w3.org/2000/svg';
-    const wrap = document.createElement('span'); wrap.className = 'dsh-ws-icon'; wrap.setAttribute('aria-hidden', 'true');
-    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 16 16');
-    const path = document.createElementNS(ns, 'path');
+    const wrap = doc.createElement('span'); wrap.className = 'dsh-ws-icon'; wrap.setAttribute('aria-hidden', 'true');
+    const svg = doc.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 16 16');
+    const path = doc.createElementNS(ns, 'path');
     path.setAttribute('d', 'M2.2 4.6a1.4 1.4 0 0 1 1.4-1.4h2.5l1.35 1.45H12.4a1.4 1.4 0 0 1 1.4 1.4v5.3a1.4 1.4 0 0 1-1.4 1.4H3.6a1.4 1.4 0 0 1-1.4-1.4Z');
     svg.append(path); wrap.append(svg);
     return wrap;
   }
 
-  function restoreFocus() {
+  function restoreFocus(wasPortal = false) {
     if (inline || !returnFocus?.isConnected) return;
+    if (wasPortal) {
+      const ownerWin = returnFocus.ownerDocument?.defaultView || window;
+      if (typeof ownerWin.focus === 'function') ownerWin.focus();
+    }
     returnFocus.focus({ preventScroll: true });
     try {
       if (returnSelection?.range) {
@@ -47,13 +65,18 @@ export function mountSwitcher(container, host, options = {}) {
     if (!cycle) return;
     const selected = cycle.selected, original = host.current();
     const release = releasePreview;
-    cycle = undefined; clearTimeout(timer); cancelAnimationFrame(refreshFrame); refreshFrame = 0; releasePreview = () => {};
+    const wasPortal = activeDoc !== document;
+    const releasePortal = portalCleanup;
+    cycle = undefined; clearTimeout(timer); clearTimeout(blurTimer); blurTimer = 0;
+    cancelAnimationFrame(refreshFrame); refreshFrame = 0; releasePreview = () => {};
+    portalCleanup = null; activeDoc = document;
+    releasePortal?.();
     resize?.disconnect(); resize = undefined; selectedId = undefined; prevLensIndex = -1;
     motion?.destroy(); motion = undefined; overlay?.remove(); overlay = undefined; panel = undefined; list = undefined; lens = undefined; rows.clear();
     try {
       if (!inline && commit && selected !== original && projectMode === isProjectMode() && host.exists(selected)) {
-        try { host.open(selected); } catch (error) { console.error('[DSH Switcher] Could not open session', error); if (restore) restoreFocus(); }
-      } else if (!inline && restore) restoreFocus();
+        try { host.open(selected); } catch (error) { console.error('[DSH Switcher] Could not open session', error); if (restore) restoreFocus(wasPortal); }
+      } else if (!inline && restore) restoreFocus(wasPortal);
     } finally {
       // Hand off to the destination before dropping its preview reference.
       try { release(); } finally { returnFocus = undefined; returnSelection = undefined; }
@@ -126,45 +149,46 @@ export function mountSwitcher(container, host, options = {}) {
 
   function buildCards() {
     if (!cycle || !list) return;
+    const doc = overlay?.ownerDocument || activeDoc || document;
     list.textContent = ''; rows.clear(); selectedId = undefined; prevLensIndex = -1;
-    lens = document.createElement('div'); lens.className = 'dsh-switcher-lens'; lens.setAttribute('aria-hidden', 'true');
+    lens = doc.createElement('div'); lens.className = 'dsh-switcher-lens'; lens.setAttribute('aria-hidden', 'true');
     list.append(lens);
     const statusFirst = isStatusFirstEdition(prefs.edition);
     const idPrefix = inline ? 'dsh-switcher-preview-option' : 'dsh-switcher-option';
 
     cycle.ids.forEach((id, index) => {
-      const card = document.createElement('div'); card.className = 'dsh-switcher-card';
+      const card = doc.createElement('div'); card.className = 'dsh-switcher-card';
       card.id = `${idPrefix}-${index}`; card.setAttribute('role', 'option'); card.setAttribute('aria-selected', 'false');
 
       let project, projectName, chip, hereBadge;
       if (!projectMode) {
-        project = document.createElement('span'); project.className = 'dsh-switcher-project';
+        project = doc.createElement('span'); project.className = 'dsh-switcher-project';
         if (prefs.edition === 'split') {
-          projectName = document.createElement('span'); projectName.className = 'dsh-switcher-project-name';
-          hereBadge = document.createElement('span'); hereBadge.className = 'dsh-switcher-here'; hereBadge.textContent = uiCopy(activeLocale).hereBadge;
+          projectName = doc.createElement('span'); projectName.className = 'dsh-switcher-project-name';
+          hereBadge = doc.createElement('span'); hereBadge.className = 'dsh-switcher-here'; hereBadge.textContent = uiCopy(activeLocale).hereBadge;
           project.append(projectName, hereBadge);
         } else {
-          chip = document.createElement('span'); chip.className = 'dsh-ws-chip';
-          projectName = document.createElement('span'); projectName.className = 'dsh-ws-chip-text';
-          chip.append(createFolderIcon(), projectName);
+          chip = doc.createElement('span'); chip.className = 'dsh-ws-chip';
+          projectName = doc.createElement('span'); projectName.className = 'dsh-ws-chip-text';
+          chip.append(createFolderIcon(doc), projectName);
           project.append(chip);
         }
       }
 
-      const title = document.createElement('span'); title.className = 'dsh-switcher-title';
-      const status = document.createElement('div'); status.className = 'dsh-switcher-status';
-      const icon = document.createElement('span'); icon.className = 'dsh-switcher-icon'; icon.setAttribute('aria-hidden', 'true');
-      const statusLabel = document.createElement('span'); statusLabel.className = 'dsh-switcher-status-label';
+      const title = doc.createElement('span'); title.className = 'dsh-switcher-title';
+      const status = doc.createElement('div'); status.className = 'dsh-switcher-status';
+      const icon = doc.createElement('span'); icon.className = 'dsh-switcher-icon'; icon.setAttribute('aria-hidden', 'true');
+      const statusLabel = doc.createElement('span'); statusLabel.className = 'dsh-switcher-status-label';
       status.append(icon, statusLabel);
 
       let excerpt = null;
       if (statusFirst || projectMode) {
-        const pulseDot = document.createElement('span'); pulseDot.className = 'dsh-pulse-dot'; pulseDot.setAttribute('aria-hidden', 'true');
+        const pulseDot = doc.createElement('span'); pulseDot.className = 'dsh-pulse-dot'; pulseDot.setAttribute('aria-hidden', 'true');
         status.append(pulseDot);
         card.append(status, title);
         if (project) card.append(project);
       } else {
-        excerpt = document.createElement('p'); excerpt.className = 'dsh-switcher-excerpt';
+        excerpt = doc.createElement('p'); excerpt.className = 'dsh-switcher-excerpt';
         card.append(project, title, status, excerpt);
       }
 
@@ -191,7 +215,7 @@ export function mountSwitcher(container, host, options = {}) {
 
     if (motion) {
       motion.destroy();
-      motion = createFivebeatMotion(prefs.motion);
+      motion = createFivebeatMotion(prefs.motion, doc);
       for (const id of cycle.ids) {
         const node = rows.get(id), row = host.row(id), mKind = motionKindOf(row);
         node.motion = motion.mount(node.icon, mKind, row.draft);
@@ -340,7 +364,7 @@ export function mountSwitcher(container, host, options = {}) {
   function reveal() {
     if (!cycle || !overlay) return;
     overlay.dataset.revealed = 'true';
-    motion = createFivebeatMotion(prefs.motion);
+    motion = createFivebeatMotion(prefs.motion, overlay.ownerDocument || activeDoc);
     for (const id of cycle.ids) {
       const node = rows.get(id), row = node.value || host.row(id), mKind = motionKindOf(row);
       node.motion = motion.mount(node.icon, mKind, row.draft);
@@ -371,7 +395,9 @@ export function mountSwitcher(container, host, options = {}) {
     }
     const anchor = typeof host.activeSession === 'function' ? host.activeSession() : host.current();
     cycle = new SwitchCycle(ids, anchor, direction);
-    overlay = document.createElement('div'); overlay.className = 'dsh-switcher'; overlay.dataset.revealed = 'false';
+    activeDoc = inline ? (container.ownerDocument || document) : resolveOverlayDocument(document);
+    const mountTarget = !inline && activeDoc !== document ? activeDoc.body : container;
+    overlay = activeDoc.createElement('div'); overlay.className = 'dsh-switcher'; overlay.dataset.revealed = 'false';
     if (projectMode) overlay.dataset.projects = 'true';
     overlay.dataset.pointer = inline ? 'mouse' : 'keyboard';
     overlay.dataset.theme = host.theme();
@@ -383,8 +409,8 @@ export function mountSwitcher(container, host, options = {}) {
       overlay.dataset.shortcutModal = 'dsh-switcher'; overlay.tabIndex = -1;
       overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true');
     }
-    panel = document.createElement('div'); panel.className = 'dsh-switcher-panel'; panel.style.setProperty('--sw-width', `${ids.length * 182 + 32}px`);
-    list = document.createElement('div'); list.className = 'dsh-switcher-list'; list.tabIndex = -1; list.style.outline = 'none';
+    panel = activeDoc.createElement('div'); panel.className = 'dsh-switcher-panel'; panel.style.setProperty('--sw-width', `${ids.length * 182 + 32}px`);
+    list = activeDoc.createElement('div'); list.className = 'dsh-switcher-list'; list.tabIndex = -1; list.style.outline = 'none';
     list.setAttribute('role', 'listbox');
     applyLocaleAttributes();
 
@@ -397,12 +423,26 @@ export function mountSwitcher(container, host, options = {}) {
       }, { capture: true, passive: true });
       overlay.addEventListener('pointerdown', event => { if (event.target === overlay) { event.preventDefault(); finish(false); } });
     }
-    panel.append(list); overlay.append(panel); container.append(overlay);
+    panel.append(list); overlay.append(panel); mountTarget.append(overlay);
+    if (!inline && activeDoc !== document && activeDoc.defaultView && activeDoc.defaultView !== window) {
+      const portalWin = activeDoc.defaultView;
+      const stopPortalKeys = installSwitcherKeyboard(portalWin, controller, hasBlockingModal);
+      const onPortalFocus = () => { clearTimeout(blurTimer); blurTimer = 0; };
+      const onPortalBlur = () => { finish(false, false); };
+      portalWin.addEventListener('focus', onPortalFocus);
+      portalWin.addEventListener('blur', onPortalBlur);
+      portalCleanup = () => {
+        stopPortalKeys();
+        portalWin.removeEventListener('focus', onPortalFocus);
+        portalWin.removeEventListener('blur', onPortalBlur);
+      };
+    }
     const viewport = list;
     viewportWidth = viewport.clientWidth; scrollPosition = 0;
     viewport.addEventListener('scroll', () => { if (list === viewport) scrollPosition = viewport.scrollLeft; }, { passive: true });
-    if (typeof ResizeObserver === 'function') {
-      resize = new ResizeObserver(entries => {
+    const Observer = activeDoc.defaultView?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+    if (Observer) {
+      resize = new Observer(entries => {
         if (list !== viewport) return;
         viewportWidth = entries[0].contentRect.width; scrollSelected(true);
       });
@@ -419,7 +459,22 @@ export function mountSwitcher(container, host, options = {}) {
   }
 
   if (!inline) {
-    listen(window, 'blur', () => finish(false, false));
+    listen(window, 'blur', () => {
+      if (!cycle) return;
+      if (activeDoc !== document) {
+        clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+          blurTimer = 0;
+          if (!cycle || activeDoc === document) return;
+          const portalFocused = typeof activeDoc.hasFocus === 'function' && activeDoc.hasFocus();
+          const mainFocused = typeof document.hasFocus === 'function' && document.hasFocus();
+          if (!portalFocused && !mainFocused) finish(false, false);
+        }, 80);
+        return;
+      }
+      finish(false, false);
+    });
+    listen(document, 'dsh:overlay-dismiss', () => { if (cycle && activeDoc !== document) finish(false, false); });
     listen(document, 'visibilitychange', () => { if (document.hidden) finish(false, false); });
     listen(document, 'compositionstart', () => { composing = true; finish(false); }, true);
     listen(document, 'compositionend', () => { composing = false; }, true);
@@ -437,8 +492,7 @@ export function mountSwitcher(container, host, options = {}) {
     destroy() { alive = false; finish(false); stops.forEach(stop => stop()); },
   };
   if (!inline) {
-    stops.push(installSwitcherKeyboard(window, controller, () =>
-      !!document.querySelector(MODAL_BLOCK_SELECTOR)));
+    stops.push(installSwitcherKeyboard(window, controller, hasBlockingModal));
   }
   return controller;
 }

@@ -39,9 +39,9 @@ const PICKER_PATHS = {
   enter: ['M204,32V176a12,12,0,0,1-12,12H77l27.52,27.51a12,12,0,0,1-17,17l-48-48a12,12,0,0,1,0-17l48-48a12,12,0,1,1,17,17L77,164H180V32a12,12,0,0,1,24,0Z'],
 };
 
-export function pickerIcon(name, size = 16) {
+export function pickerIcon(name, size = 16, doc = document) {
   const ns = 'http://www.w3.org/2000/svg';
-  const icon = document.createElementNS(ns, 'svg');
+  const icon = doc.createElementNS(ns, 'svg');
   icon.setAttribute('viewBox', '0 0 256 256');
   icon.setAttribute('width', size);
   icon.setAttribute('height', size);
@@ -49,7 +49,7 @@ export function pickerIcon(name, size = 16) {
   icon.setAttribute('aria-hidden', 'true');
   const paths = PICKER_PATHS[name];
   paths.forEach((d, index) => {
-    const path = document.createElementNS(ns, 'path');
+    const path = doc.createElementNS(ns, 'path');
     path.setAttribute('d', d);
     if (index < paths.length - 1) path.setAttribute('opacity', '0.2');
     icon.append(path);

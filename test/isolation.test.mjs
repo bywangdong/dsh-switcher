@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { quickClient, historyClient, bundle } from '../scripts/clients.mjs';
@@ -28,10 +27,10 @@ test('history declares its own status scope on DSH hosts with a nested service',
   assert.equal(started.length, 2);
 });
 
-test('project history leaves the dev.17 Ctrl+Tab client byte-identical', async () => {
-  assert.equal(createHash('sha256').update(await quickClient()).digest('hex'),
-    '54fa5b35be87e7fdac67d18bcc2182122f573c02353e3385a1560066fda9d2ff');
-  assert.doesNotMatch(await quickClient(), /dsh-session-search|dsh-picker|dsh-history|dsh-switcher:search/);
+test('quick client stays isolated from project history and supports dsh:overlay-document portals', async () => {
+  const quick = await quickClient();
+  assert.doesNotMatch(quick, /dsh-session-search|dsh-picker|dsh-history|dsh-switcher:search/);
+  assert.match(quick, /dsh:overlay-document/);
 });
 
 test('the two standalone clients keep their own factories, styles and imports', async () => {

@@ -2,17 +2,36 @@ import { createSearchSource } from './host.js';
 import { mountSessionPicker } from './picker.js';
 import { installPickerShortcuts } from './shortcuts.js';
 
+const SEARCH_MODAL_BLOCK_SELECTOR = '[aria-modal="true"], dialog[open], [data-shortcut-modal]:not([role="dialog"])';
+
+function resolveSearchOverlayDocument(source = document) {
+  if (!source || typeof source.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return source;
+  const detail = { target: source };
+  source.dispatchEvent(new CustomEvent('dsh:overlay-document', { detail }));
+  return detail.target && detail.target.body ? detail.target : source;
+}
+
+function hasBlockingSearchModal() {
+  if (document.querySelector(SEARCH_MODAL_BLOCK_SELECTOR)) return true;
+  const portalDoc = resolveSearchOverlayDocument(document);
+  return portalDoc !== document && !!portalDoc.querySelector?.(SEARCH_MODAL_BLOCK_SELECTOR);
+}
+
 function returnToEditor() {
   const owner = document.activeElement;
-  const selection = window.getSelection();
+  const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
   const range = selection?.rangeCount && owner?.contains(selection.anchorNode)
     ? selection.getRangeAt(0).cloneRange() : undefined;
   const start = owner?.selectionStart, end = owner?.selectionEnd, direction = owner?.selectionDirection;
-  return () => {
+  return (wasPortal = false) => {
     if (!owner?.isConnected) return;
+    if (wasPortal) {
+      const ownerWin = owner.ownerDocument?.defaultView || window;
+      if (typeof ownerWin.focus === 'function') ownerWin.focus();
+    }
     owner.focus({ preventScroll: true });
     if (start != null) owner.setSelectionRange(start, end, direction);
-    else if (range?.startContainer?.isConnected) {
+    else if (range?.startContainer?.isConnected && selection) {
       selection.removeAllRanges();
       selection.addRange(range);
     }
@@ -26,29 +45,45 @@ export function installHistorySearch(ctx, css) {
   const source = createSearchSource(ctx, storage);
   const lifetime = new AbortController();
   const capture = { capture: true, signal: lifetime.signal };
-  let current, composing = false;
+  // Keep stylesheet mounted in document.head so overlay portals mirror it ahead of first paint.
+  let style = null;
+  if (document.head) {
+    style = document.createElement('style');
+    style.dataset.dshHistory = 'true';
+    style.textContent = css;
+    document.head.append(style);
+  }
+  let current, composing = false, blurTimer = 0;
 
   function close(commit = false, restore = true) {
     if (!current) return;
-    const { picker, root, style, release, returnFocus } = current;
+    const { picker, root, doc, release, releasePortal, returnFocus } = current;
     current = undefined;
+    clearTimeout(blurTimer); blurTimer = 0;
+    const wasPortal = doc !== document;
     const id = picker?.selected;
     picker?.destroy();
     release?.();
+    releasePortal?.();
     root.remove();
-    style.remove();
-    if (restore) returnFocus();
+    if (restore) returnFocus(wasPortal);
     if (commit && id) source.open(id);
   }
 
   function openPicker() {
-    if (current) { current.picker.focus(); return true; }
-    if (composing || document.querySelector('[aria-modal="true"], dialog[open], [data-shortcut-modal]:not([role="dialog"])')) return false;
-    const root = document.createElement('div'), panel = document.createElement('div');
-    const style = document.createElement('style');
+    if (current) {
+      if (current.doc !== document && typeof current.doc.defaultView?.focus === 'function') {
+        current.doc.defaultView.focus();
+      }
+      current.picker.focus();
+      return true;
+    }
+    if (composing || hasBlockingSearchModal()) return false;
+    const targetDoc = resolveSearchOverlayDocument(document);
+    const root = targetDoc.createElement('div'), panel = targetDoc.createElement('div');
     try {
       const data = source.load();
-      current = { root, style, returnFocus: returnToEditor() };
+      current = { root, doc: targetDoc, returnFocus: returnToEditor() };
       root.className = 'dsh-history';
       root.lang = data.locale;
       root.dataset.theme = source.theme();
@@ -57,17 +92,28 @@ export function installHistorySearch(ctx, css) {
       root.setAttribute('aria-modal', 'true');
       root.setAttribute('aria-label', data.locale === 'zh' ? '搜索会话' : 'Search sessions');
       panel.className = 'dsh-picker-panel';
-      style.dataset.dshHistory = 'true';
-      style.textContent = css;
-      document.head.append(style);
       root.append(panel);
-      document.body.append(root);
+      targetDoc.body.append(root);
       root.addEventListener('pointerdown', event => {
         if (event.target === root) { event.preventDefault(); close(); }
       });
       root.addEventListener('pointermove', event => {
         if (event.movementX || event.movementY) root.dataset.pointer = 'mouse';
       });
+      if (targetDoc !== document && targetDoc.defaultView && targetDoc.defaultView !== window) {
+        const portalWin = targetDoc.defaultView;
+        const onPortalKeyDown = event => current?.picker?.key(event);
+        const onPortalFocus = () => { clearTimeout(blurTimer); blurTimer = 0; };
+        const onPortalBlur = () => { composing = false; close(false, false); };
+        portalWin.addEventListener('keydown', onPortalKeyDown, true);
+        portalWin.addEventListener('focus', onPortalFocus);
+        portalWin.addEventListener('blur', onPortalBlur);
+        current.releasePortal = () => {
+          portalWin.removeEventListener('keydown', onPortalKeyDown, true);
+          portalWin.removeEventListener('focus', onPortalFocus);
+          portalWin.removeEventListener('blur', onPortalBlur);
+        };
+      }
       const picker = mountSessionPicker({ panel, data, host: source, close, preferences });
       current.picker = picker;
       picker.start();
@@ -94,7 +140,25 @@ export function installHistorySearch(ctx, css) {
   }
 
   window.addEventListener('keydown', event => current?.picker?.key(event), capture);
-  window.addEventListener('blur', () => { composing = false; close(false, false); }, { signal: lifetime.signal });
+  window.addEventListener('blur', () => {
+    composing = false;
+    if (!current) return;
+    if (current.doc !== document) {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        blurTimer = 0;
+        if (!current || current.doc === document) return;
+        const portalFocused = typeof current.doc.hasFocus === 'function' && current.doc.hasFocus();
+        const mainFocused = typeof document.hasFocus === 'function' && document.hasFocus();
+        if (!portalFocused && !mainFocused) close(false, false);
+      }, 80);
+      return;
+    }
+    close(false, false);
+  }, { signal: lifetime.signal });
+  document.addEventListener('dsh:overlay-dismiss', () => {
+    if (current && current.doc !== document) close(false, false);
+  }, { signal: lifetime.signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) close(false, false); }, capture);
   document.addEventListener('compositionstart', event => {
     if (!current?.root.contains(event.target)) composing = true;
@@ -109,6 +173,8 @@ export function installHistorySearch(ctx, css) {
     stop();
     lifetime.abort();
     close(false, false);
+    style?.remove();
+    style = null;
     source.destroy();
   };
 }
